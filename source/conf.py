@@ -3,6 +3,7 @@
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+import tomllib
 
 # -- Project information --
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
@@ -47,6 +48,27 @@ nbsphinx_custom_formats = {
     # TODO: Use dp-wizard-templates for more control.
     ".py": ["jupytext.reads", {"fmt": "py:light"}],
 }
+
+
+def add_requirements(app, docname, source):
+    """Put the shared requirements in both the page and the downloaded notebook."""
+    title, _, body = source[0].partition("\n")
+    if app.env.doc2path(docname).suffix != ".py" or not title.startswith("# # "):
+        return
+
+    pyproject = app.srcdir.parent / "pyproject.toml"
+    app.env.note_dependency(pyproject)
+    with pyproject.open("rb") as f:
+        project = tomllib.load(f)["project"]
+    packages = [f"Python {project['requires-python']}", *project["dependencies"]]
+    requirements = ", ".join(f"`{package}`" for package in packages)
+
+    source[0] = f"{title}\n#\n# **Cookbook requirements** {requirements}\n#\n{body}"
+
+
+def setup(app):
+    app.connect("source-read", add_requirements)
+
 
 nbsphinx_prolog = r"""
 {% set github_url = 'https://github.com/opendp/opendp-cookbook/blob/main/source/' + env.doc2path(env.docname, base=False)|string %}
