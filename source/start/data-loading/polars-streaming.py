@@ -10,9 +10,9 @@
 #
 # Most DP queries can use the streaming engine including
 # counts, sums, means, grouping, and most transformations of the data.
-# Quantile queries are [not currently supported](https://github.com/opendp/opendp/issues/3289).
+# Quantile queries [do not stream end to end](https://github.com/opendp/opendp/issues/3289).
 #
-# Currently, streaming requires `.lazy()` or the `"honest-but-curious"` flag.
+# Currently, streaming requires `.lazy()` and the `"honest-but-curious"` flag.
 # Native support for streaming in `OnceFrame.collect()` is tracked in
 # [this issue](https://github.com/opendp/opendp/issues/3138).
 #
@@ -93,6 +93,9 @@ context = dp.Context.compositor(
 #   It can still be collected, and that would be another release that the budget wouldn't track.
 # - Collect the plan from `.lazy()` only once.
 #   Each call to `.collect()` is a new noisy release, but again the budget is not tracked.
+# - Turn off common subexpression elimination when collecting the plan.
+#   Otherwise Polars can reuse noise across expressions that need independent noise.
+#   OpenDP 0.17.0 does this for `OnceFrame.collect()`, but with `.lazy()` it's up to you.
 # - Don't look at the order of the output rows, because the order can reveal information about the data.
 #   Don't add steps to the plan that depend on row order (like `head` or `with_row_index`),
 #   and shuffle the output once you have collected it, as the
@@ -119,6 +122,7 @@ def release_plan():
 
 
 plan = release_plan()
+optimizations = pl.QueryOptFlags(comm_subexpr_elim=False)
 # -
 
 # ## Checking that the plan streams
@@ -132,7 +136,12 @@ plan = release_plan()
 # +
 def physical_steps(plan):
     """Returns the names of the steps the streaming engine would run for this plan."""
-    graph = plan.show_graph(engine="streaming", plan_stage="physical", raw_output=True)
+    graph = plan.show_graph(
+        engine="streaming",
+        plan_stage="physical",
+        raw_output=True,
+        optimizations=optimizations,
+    )
     return set(re.findall(r'\[label="([^"\\]+)', graph))
 
 
@@ -142,6 +151,11 @@ physical_steps(plan)
 # Every step here runs in the streaming engine.
 # When a step isn't supported, Polars falls back quietly, without a warning.
 # The query still gives the right answer, but it may use more memory than you expect.
+#
+# For example, consider a private median. With OpenDP 0.16.0, the version used here,
+# `.lazy()` can't extract the quantile plan. With OpenDP 0.17.0 and Polars 1.36.1,
+# the query runs with `engine="streaming"`, but the physical plan shows
+# `in-memory-map` for the aggregation. Check the plan before sizing your workload.
 #
 # ## How much memory it saves
 #
@@ -164,7 +178,7 @@ def timed_collect(plan, engine):
     """Collects the plan once with the given engine, prints time and peak memory, and shuffles the rows."""
     before = peak_mb()
     start = time.perf_counter()
-    released = plan.collect(engine=engine)
+    released = plan.collect(engine=engine, optimizations=optimizations)
     seconds = time.perf_counter() - start
     after = peak_mb()
     print(f"{engine}: {seconds:.2f} s")
@@ -202,9 +216,10 @@ temp_dir.cleanup()
 #
 # - Stream when your data is close to the size of your memory, or larger.
 # - Give OpenDP a `LazyFrame` from `pl.scan_csv` or `pl.scan_parquet`, so the file isn't loaded up front.
-# - To stream, use `release().lazy().collect(engine="streaming")`.
-#   Collect only once, drop the `OnceFrame`, and shuffle the output.
+# - After `release().lazy()`, drop the `OnceFrame` and collect the plan only once.
+#   Use `plan.collect(engine="streaming", optimizations=pl.QueryOptFlags(comm_subexpr_elim=False))`
+#   and shuffle the output before inspecting it.
 # - Check the plan with `show_graph(engine="streaming", plan_stage="physical")` to see whether anything falls back to memory.
 # - Counts, sums, means and grouping stream well.
 #   Here the in-memory engine needed 2.5 to 3.2 times as much extra memory.
-# - Quantiles don't currently stream, but you can still collect them in memory.
+# - For in-memory quantiles, use `query.release().collect()` directly, without `.lazy()`.
