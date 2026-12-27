@@ -43,10 +43,21 @@ html_show_sourcelink = False
 # -- Options for nbsphinx output --
 # https://nbsphinx.readthedocs.io/en/0.9.8/configuration.html
 
-nbsphinx_custom_formats = {
-    # TODO: Use dp-wizard-templates for more control.
-    ".py": ["jupytext.reads", {"fmt": "py:light"}],
-}
+
+def recipe_format():
+    """Pass version requirements to nbsphinx as cacheable converter options."""
+    import sys
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    with (root / "pyproject.toml").open("rb") as f:
+        python = tomllib.load(f)["project"]["requires-python"]
+    return ["cookbook_notebook.read_recipe", {"python": python, "opendp": release}]
+
+
+nbsphinx_custom_formats = {".py": recipe_format()}
 
 nbsphinx_prolog = r"""
 {% set github_url = 'https://github.com/opendp/opendp-cookbook/blob/main/source/' + env.doc2path(env.docname, base=False)|string %}
