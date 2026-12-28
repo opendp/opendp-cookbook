@@ -400,3 +400,11 @@ plot_bars(grade_stats, title=title, error=grade_accuracy)
 # If we try to run more queries at this point, it will error. Once the privacy budget
 # is consumed, the library prevents you from running any more queries.
 # -
+
+# Check the examples in the helper functions' docstrings in this kernel
+# so we don't have to run the analysis a second time.
+
+import doctest
+
+if doctest.testmod().failed:
+    raise AssertionError("DP Wizard helper doctests failed")
